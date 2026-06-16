@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Eye Translator</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600&display=swap');
+*,*::before,*::after{margin:0;padding:0;box-sizing:border-box;}
+html,body{width:100%;height:100%;overflow:hidden;background:#000;font-family:'Space Grotesk','Helvetica Neue',sans-serif;cursor:none;}
+#canvas{position:fixed;inset:0;width:100%;height:100%;display:block;}
+#cursor{position:fixed;pointer-events:none;z-index:9999;width:10px;height:10px;border-radius:50%;background:rgba(255,255,255,0.85);transform:translate(-50%,-50%);transition:width .12s,height .12s;mix-blend-mode:difference;}
+#cursor.grab{width:14px;height:14px;}
+#upload-state{position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;background:#000;transition:opacity .5s;}
+#upload-state.hidden{opacity:0;pointer-events:none;}
+.eye-icon{width:110px;height:110px;border-radius:50%;position:relative;cursor:pointer;display:flex;align-items:center;justify-content:center;border:1px solid rgba(255,255,255,0.08);background:radial-gradient(circle,rgba(30,30,60,.95) 0%,rgba(15,15,40,.98) 100%);transition:box-shadow .3s;}
+.eye-icon:hover{box-shadow:0 0 40px rgba(100,80,220,0.2);}
+.eye-icon::after{content:'';position:absolute;inset:-14px;border-radius:50%;border:1px solid rgba(255,255,255,0.06);animation:ringPulse 3.2s ease-in-out infinite;}
+@keyframes ringPulse{0%,100%{transform:scale(1);opacity:.6;}50%{transform:scale(1.07);opacity:.2;}}
+.eye-pupil-big{width:46px;height:46px;border-radius:50%;background:radial-gradient(circle at 36% 34%,rgba(255,255,255,.95) 0%,rgba(180,170,255,.8) 24%,rgba(100,80,220,.85) 52%,rgba(20,10,60,1) 100%);box-shadow:0 4px 24px rgba(80,60,200,.35);position:relative;}
+.eye-pupil-big::after{content:'';position:absolute;width:12px;height:12px;border-radius:50%;background:rgba(0,0,0,.9);top:50%;left:50%;transform:translate(-50%,-50%);}
+.eye-pupil-big::before{content:'';position:absolute;width:5px;height:5px;border-radius:50%;background:rgba(255,255,255,.75);top:28%;left:28%;}
+.up-title{font-size:11px;letter-spacing:.2em;color:rgba(255,255,255,.35);text-transform:uppercase;text-align:center;line-height:2;}
+.up-btn{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 22px;border-radius:20px;background:rgba(255,255,255,.9);color:rgba(0,0,0,.85);font-family:inherit;font-size:12px;letter-spacing:.1em;text-transform:uppercase;cursor:pointer;border:none;}
+.up-btn svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.8;}
+#drop-overlay{position:fixed;inset:0;z-index:800;background:rgba(0,0,0,0.88);display:flex;align-items:center;justify-content:center;opacity:0;pointer-events:none;transition:opacity .2s;}
+#drop-overlay.show{opacity:1;pointer-events:all;}
+.drop-box{border:1.5px dashed rgba(255,255,255,0.18);border-radius:20px;padding:52px 80px;text-align:center;font-size:12px;letter-spacing:.12em;color:rgba(255,255,255,.35);text-transform:uppercase;display:flex;flex-direction:column;align-items:center;gap:14px;}
+
+/* ── EYE CONTROLLER ── */
+#controller{position:fixed;bottom:28px;right:28px;z-index:200;width:268px;background:rgba(12,12,18,0.92);backdrop-filter:blur(24px) saturate(160%);-webkit-backdrop-filter:blur(24px) saturate(160%);border:1px solid rgba(255,255,255,0.08);border-radius:20px;box-shadow:0 8px 40px rgba(0,0,0,0.5);padding:18px 20px 20px;display:flex;flex-direction:column;gap:14px;max-height:90vh;overflow-y:auto;}
+#controller::-webkit-scrollbar{width:3px;}
+#controller::-webkit-scrollbar-thumb{background:rgba(255,255,255,.12);border-radius:2px;}
+.ctl-header{display:flex;align-items:center;justify-content:space-between;}
+.ctl-title{font-size:11px;font-weight:600;letter-spacing:.16em;color:rgba(255,255,255,.4);text-transform:uppercase;display:flex;align-items:center;gap:7px;}
+.ctl-eye-dot{width:18px;height:18px;border-radius:50%;background:radial-gradient(circle at 36% 34%,rgba(255,255,255,.9) 0%,rgba(180,170,255,.7) 25%,rgba(100,80,220,.82) 55%,rgba(20,10,60,1) 100%);box-shadow:0 0 8px rgba(80,60,200,.3);position:relative;flex-shrink:0;}
+.ctl-eye-dot::after{content:'';position:absolute;width:6px;height:6px;border-radius:50%;background:rgba(0,0,0,.9);top:50%;left:50%;transform:translate(-50%,-50%);}
+.ctl-change{font-size:10px;letter-spacing:.08em;color:rgba(255,255,255,.22);text-transform:uppercase;text-decoration:underline;cursor:pointer;background:none;border:none;font-family:inherit;}
+.ctl-change:hover{color:rgba(255,255,255,.55);}
+.slider-group{display:flex;flex-direction:column;gap:10px;}
+.slider-row{display:flex;flex-direction:column;gap:5px;}
+.slider-label{display:flex;justify-content:space-between;align-items:center;}
+.slider-label span:first-child{font-size:11px;color:rgba(255,255,255,.38);letter-spacing:.04em;}
+.slider-label span:last-child{font-size:10px;color:rgba(255,255,255,.25);font-weight:500;min-width:32px;text-align:right;}
+input[type=range]{width:100%;-webkit-appearance:none;appearance:none;height:3px;border-radius:2px;background:rgba(255,255,255,0.12);outline:none;cursor:pointer;}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:14px;height:14px;border-radius:50%;background:rgba(220,220,255,1);border:2px solid rgba(255,255,255,.18);box-shadow:0 1px 6px rgba(0,0,0,.5);cursor:pointer;}
+.ctl-divider{height:1px;background:rgba(255,255,255,.06);margin:0 -2px;}
+.pal-section{display:flex;flex-direction:column;gap:7px;}
+.pal-label{font-size:11px;color:rgba(255,255,255,.3);letter-spacing:.04em;}
+.pal-row{display:flex;gap:7px;align-items:center;}
+.pal-swatch{width:18px;height:18px;border-radius:50%;cursor:pointer;border:2px solid transparent;transition:all .15s;}
+.pal-swatch.active{border-color:rgba(255,255,255,.7);transform:scale(1.22);}
+.pal-swatch.none-sw{background:none;border:1.5px solid rgba(255,255,255,.18);position:relative;}
+.pal-swatch.none-sw::after{content:'✕';position:absolute;font-size:8px;color:rgba(255,255,255,.28);top:50%;left:50%;transform:translate(-50%,-50%);}
+
+/* shape buttons */
+.shape-btn-row{display:flex;gap:4px;flex-wrap:wrap;}
+.shape-btn{width:38px;height:38px;border-radius:8px;border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.04);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s,border-color .15s;padding:0;flex-shrink:0;}
+.shape-btn svg{width:22px;height:22px;fill:rgba(255,255,255,0.45);}
+.shape-btn.active{border-color:rgba(120,100,255,0.8);background:rgba(80,60,200,0.35);}
+.shape-btn.active svg{fill:rgba(200,190,255,0.95);}
+
+#hint{position:fixed;top:22px;left:50%;transform:translateX(-50%);background:rgba(10,10,16,0.85);backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,0.07);border-radius:20px;padding:7px 18px;font-size:11px;letter-spacing:.07em;color:rgba(255,255,255,.32);pointer-events:none;z-index:500;white-space:nowrap;transition:opacity .5s;}
+#file-in{display:none;}
+</style>
+</head>
+<body>
+<div id="cursor"></div>
+<canvas id="canvas"></canvas>
+
+<div id="upload-state">
+  <label class="eye-icon" for="file-in"><div class="eye-pupil-big"></div></label>
+  <div class="up-title">Eye Translator<br>Upload an image to begin</div>
+  <label class="up-btn" for="file-in">
+    <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+    Upload Image
+  </label>
+</div>
+
+<div id="drop-overlay">
+  <div class="drop-box">
+    <div class="eye-icon" style="width:56px;height:56px;pointer-events:none;"><div class="eye-pupil-big" style="width:28px;height:28px;"></div></div>
+    Drop image here
+  </div>
+</div>
+
+<div id="hint">Upload or drag an image anywhere</div>
+
+<!-- Eye Controller -->
+<div id="controller">
+  <div class="ctl-header">
+    <div class="ctl-title"><div class="ctl-eye-dot"></div>Eye Controller</div>
+    <label class="ctl-change" for="file-in">Change ↑</label>
+  </div>
+
+  <div class="slider-group">
+    <div class="slider-row">
+      <div class="slider-label"><span>Lens Size</span><span id="val-lens">15</span></div>
+      <input type="range" id="sl-lens" min="6" max="48" value="15">
+    </div>
+    <div class="slider-row">
+      <div class="slider-label"><span>Blur Blend</span><span id="val-blur">0.72</span></div>
+      <input type="range" id="sl-blur" min="0.1" max="0.98" step="0.01" value="0.72">
+    </div>
+    <div class="slider-row">
+      <div class="slider-label"><span>Pupil Reaction</span><span id="val-react">22</span></div>
+      <input type="range" id="sl-react" min="0" max="200" value="22">
+    </div>
+  </div>
+
+  <div class="ctl-divider"></div>
+
+  <div class="pal-section">
+    <div class="pal-label">Lens Palette</div>
+    <div class="pal-row" id="pal-row"></div>
+  </div>
+
+  <div class="ctl-divider"></div>
+
+  <!-- SHAPE -->
+  <div class="pal-section">
+    <div class="pal-label">Shape</div>
+    <div class="shape-btn-row" id="shape-btn-row"></div>
+    <div class="slider-row" style="margin-top:6px">
+      <div class="slider-label"><span>Rotation Speed</span><span id="val-rot">1.0</span></div>
+      <input type="range" id="sl-rot" min="0" max="5" step="0.1" value="1.0">
+    </div>
+  </div>
+</div>
+
+<input type="file" id="file-in" accept="image/*">
+
+<script>
+// ── CANVAS ──
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const cursorEl = document.getElementById('cursor');
+const hintEl = document.getElementById('hint');
+const upState = document.getElementById('upload-state');
+const dropOvl = document.getElementById('drop-overlay');
+const fileIn = document.getElementById('file-in');
+const slLens = document.getElementById('sl-lens');
+const slBlur = document.getElementById('sl-blur');
+const slReact = document.getElementById('sl-react');
+const slRot = document.getElementById('sl-rot');
+const valLens = document.getElementById('val-lens');
+const valBlur = document.getElementById('val-blur');
+const valReact = document.getElementById('val-react');
+const valRot = document.getElementById('val-rot');
+
+let W=0,H=0,particles=[],imgData=null,raf=null,t=0,hasImage=false;
+let lensSize=15, blurStrength=0.72, eyeReaction=22, palIdx=-1;
+let rotSpeed=1.0, shapeIdx=0;
+let mX=-999,mY=-999,isPanning=false;
+let panX=0,panY=0,panVX=0,panVY=0;
+let panStart={x:0,y:0},panBase={x:0,y:0},lastDP={x:0,y:0},lastDT=0;
+
+// ── PALETTES ──
+const PALS=[
+  {name:'Venn',  sw:'#c040ef',cols:[[210,72,240],[92,158,72],[192,240,68],[88,208,218],[14,14,28]]},
+  {name:'Sakura',sw:'#ff6eb4',cols:[[255,82,158],[88,182,232],[255,192,72],[255,238,245],[14,6,22]]},
+  {name:'Neon',  sw:'#00ffb0',cols:[[0,255,148],[255,32,118],[52,72,255],[255,196,0],[4,6,4]]},
+  {name:'Mono',  sw:'#aaaaaa',cols:[[218,218,218],[148,148,148],[90,90,90],[42,42,42],[8,8,8]]},
+  {name:'Fire',  sw:'#ff5500',cols:[[255,52,0],[255,148,0],[255,212,52],[168,16,52],[6,2,0]]},
+];
+function pal2rgb(r,g,b){
+  const p=PALS[palIdx].cols,br=(r*.299+g*.587+b*.114)/255;
+  const i=Math.min(p.length-2,Math.floor(br*(p.length-1))),f=br*(p.length-1)-i;
+  return[Math.round(p[i][0]+(p[i+1][0]-p[i][0])*f),Math.round(p[i][1]+(p[i+1][1]-p[i][1])*f),Math.round(p[i][2]+(p[i+1][2]-p[i][2])*f)];
+}
+function buildPalUI(){
+  const row=document.getElementById('pal-row'); row.innerHTML='';
+  const none=document.createElement('div');
+  none.className='pal-swatch none-sw'+(palIdx===-1?' active':'');
+  none.title='Original'; none.onclick=()=>{palIdx=-1;buildPalUI();rebuildParticles();};
+  row.appendChild(none);
+  PALS.forEach((p,i)=>{
+    const sw=document.createElement('div');
+    sw.className='pal-swatch'+(i===palIdx?' active':'');
+    sw.style.background=p.sw; sw.title=p.name;
+    sw.onclick=()=>{palIdx=i;buildPalUI();rebuildParticles();};
+    row.appendChild(sw);
+  });
+}
+buildPalUI();
+
+// ── RESIZE ──
+function resize(){
+  W=canvas.width=window.innerWidth; H=canvas.height=window.innerHeight;
+  if(hasImage) rebuildParticles();
+}
+window.addEventListener('resize',resize); resize();
+
+// ── IMAGE LOAD ──
+function loadImage(src){
+  const img=new Image();
+  img.onload=()=>{
+    hasImage=true; upState.classList.add('hidden');
+    const oc=document.createElement('canvas'); oc.width=W; oc.height=H;
+    const ox=oc.getContext('2d');
+    const ir=img.width/img.height, cr=W/H;
+    let dw,dh,dx,dy;
+    if(ir>cr){dh=H;dw=H*ir;dx=(W-dw)/2;dy=0;}
+    else{dw=W;dh=W/ir;dx=0;dy=(H-dh)/2;}
+    ox.drawImage(img,dx,dy,dw,dh);
+    imgData=ox.getImageData(0,0,W,H);
+    rebuildParticles();
+    setHint('Drag · Scroll: lens size · Eye Controller: settings');
+    cancelAnimationFrame(raf); animate();
+  };
+  img.src=src;
+}
+
+// ── PARTICLES ──
+function rebuildParticles(){
+  if(!imgData)return;
+  particles=[];
+  const step=Math.max(6,Math.round(lensSize)),data=imgData.data;
+  for(let y=step/2;y<H;y+=step){
+    for(let x=step/2;x<W;x+=step){
+      const px=Math.floor(x),py=Math.floor(y),idx=(py*W+px)*4;
+      const r=data[idx],g=data[idx+1],b=data[idx+2],a=data[idx+3];
+      if(a<8)continue;
+      let cr=r,cg=g,cb=b;
+      if(palIdx>=0)[cr,cg,cb]=pal2rgb(r,g,b);
+      particles.push({
+        baseX:x,baseY:y,x:x,y:y,
+        r:cr,g:cg,b:cb,a:a/255,size:step,
+        vx:0,vy:0,
+        angle:Math.random()*Math.PI*2,
+        rotV:(0.002+Math.random()*0.006)*(Math.random()<.5?1:-1),
+      });
+    }
+  }
+}
+
+// ── SHAPE DEFINITIONS ──
+// Each shape drawn at origin (0,0) with radius R
+// Technique: ctx.save → translate(p.x,p.y) → rotate(p.angle) → draw → restore
+// This is the safest approach: zero coordinate conflicts, no OffscreenCanvas needed
+
+function pathCircle(c,R){c.beginPath();c.arc(0,0,R,0,Math.PI*2);}
+
+function pathDaisy(c,R){
+  // 8-petal daisy: overlapping ellipses rotated around center
+  const petals=8, pr=R*.55, pd=R*.45;
+  c.beginPath();
+  for(let i=0;i<petals;i++){
+    const a=(i/petals)*Math.PI*2;
+    const cx=Math.cos(a)*pd, cy=Math.sin(a)*pd;
+    c.save(); c.translate(cx,cy); c.rotate(a);
+    c.ellipse(0,0,pr*.55,pr,0,0,Math.PI*2); c.restore();
+  }
+}
+
+function pathPlus(c,R){
+  const w=R*.38, h=R;
+  c.beginPath();
+  c.moveTo(-w,-h); c.lineTo(w,-h); c.lineTo(w,-w);
+  c.lineTo(h,-w);  c.lineTo(h,w);  c.lineTo(w,w);
+  c.lineTo(w,h);   c.lineTo(-w,h); c.lineTo(-w,w);
+  c.lineTo(-h,w);  c.lineTo(-h,-w);c.lineTo(-w,-w);
+  c.closePath();
+}
+
+function pathSplat(c,R){
+  // 4-arm splat with rounded ends (like ✳ but fatter)
+  c.beginPath();
+  const arms=4, aw=R*.28, al=R*.95;
+  for(let i=0;i<arms;i++){
+    const a=(i/arms)*Math.PI*2;
+    const nx=Math.cos(a),ny=Math.sin(a);
+    const tx=-ny*aw, ty=nx*aw;
+    c.moveTo(tx,ty);
+    c.quadraticCurveTo(tx+nx*(al*.6),ty+ny*(al*.6),nx*al,ny*al);
+    c.quadraticCurveTo(-tx+nx*(al*.6),-ty+ny*(al*.6),-tx,-ty);
+  }
+  c.closePath();
+}
+
+function pathSpiral(c,R){
+  // Archimedean spiral filled as region (filled path approximation)
+  const turns=2.5, steps=120;
+  c.beginPath();
+  // outer arc at full R
+  const startA=0;
+  c.moveTo(R*Math.cos(startA),R*Math.sin(startA));
+  // trace outer spiral inward
+  for(let i=0;i<=steps;i++){
+    const a=startA+turns*Math.PI*2*(i/steps);
+    const r=R*(1-i/steps*.8);
+    c.lineTo(r*Math.cos(a),r*Math.sin(a));
+  }
+  // trace inner spiral back outward (offset by half width)
+  const w=R*.18;
+  for(let i=steps;i>=0;i--){
+    const a=startA+turns*Math.PI*2*(i/steps);
+    const r=Math.max(0,R*(1-i/steps*.8)-w);
+    c.lineTo(r*Math.cos(a),r*Math.sin(a));
+  }
+  c.closePath();
+}
+
+function pathClover(c,R){
+  // 4-leaf clover: 4 circles offset from center
+  const cr2=R*.55, off=R*.38;
+  c.beginPath();
+  c.arc( off,  0, cr2,0,Math.PI*2);
+  c.arc(-off,  0, cr2,0,Math.PI*2);
+  c.arc(0,  off, cr2,0,Math.PI*2);
+  c.arc(0, -off, cr2,0,Math.PI*2);
+}
+
+function pathHeart(c,R){
+  const s=R*.9;
+  c.beginPath();
+  c.moveTo(0, -s*.2);
+  c.bezierCurveTo( s*.55,-s*.85,  s*1.1, s*.1,  0,  s*.88);
+  c.bezierCurveTo(-s*1.1, s*.1, -s*.55,-s*.85,  0, -s*.2);
+  c.closePath();
+}
+
+function pathHourglass(c,R){
+  c.beginPath();
+  c.moveTo(-R*.8,-R);
+  c.lineTo( R*.8,-R);
+  c.quadraticCurveTo( R*.1,-R*.05,  R*.8,R);
+  c.lineTo(-R*.8, R);
+  c.quadraticCurveTo(-R*.1, R*.05,-R*.8,-R);
+  c.closePath();
+}
+
+function pathSparkle(c,R){
+  // 8-point star with thin sharp spikes
+  const pts=8, outerR=R, innerR=R*.18;
+  c.beginPath();
+  for(let i=0;i<pts*2;i++){
+    const a=(i/pts)*Math.PI-Math.PI/2;
+    const r=i%2===0?outerR:innerR;
+    i===0?c.moveTo(r*Math.cos(a),r*Math.sin(a)):c.lineTo(r*Math.cos(a),r*Math.sin(a));
+  }
+  c.closePath();
+}
+
+function pathEye(c,R){
+  // lens/eye shape: two quadratic arcs forming a lens
+  c.beginPath();
+  c.moveTo(-R,0);
+  c.quadraticCurveTo(0,-R*.62, R,0);
+  c.quadraticCurveTo(0, R*.62,-R,0);
+  c.closePath();
+}
+
+function pathSprout(c,R){
+  // 3-petal plant / sprout top
+  const pr=R*.55;
+  c.beginPath();
+  // center petal (up)
+  c.ellipse(0,-R*.35, pr*.45,pr,0,0,Math.PI*2);
+  // left petal
+  c.ellipse(-R*.42,-R*.1, pr*.4,pr*.7,-.6,0,Math.PI*2);
+  // right petal
+  c.ellipse( R*.42,-R*.1, pr*.4,pr*.7, .6,0,Math.PI*2);
+  // stem
+  c.rect(-R*.1, R*.2, R*.2, R*.75);
+}
+
+function pathLollipop(c,R){
+  // circle on top + connecting blob + two side dots
+  c.beginPath();
+  c.arc(0,-R*.35, R*.48,0,Math.PI*2);  // main top circle
+  // connecting drip toward bottom
+  c.moveTo(-R*.12,-R*.35+R*.48);
+  c.quadraticCurveTo(-R*.2,R*.35,0,R*.7);
+  c.quadraticCurveTo(R*.2, R*.35,R*.12,-R*.35+R*.48);
+  c.closePath();
+  // two side dots
+  c.moveTo(-R*.72,R*.05); c.arc(-R*.72,R*.05,R*.22,0,Math.PI*2);
+  c.moveTo( R*.72,R*.05); c.arc( R*.72,R*.05,R*.22,0,Math.PI*2);
+}
+
+// map of all shapes
+const SHAPES=[
+  {id:'circle',   label:'○', draw:pathCircle},
+  {id:'daisy',    label:'✿', draw:pathDaisy},
+  {id:'plus',     label:'✚', draw:pathPlus},
+  {id:'splat',    label:'✳', draw:pathSplat},
+  {id:'spiral',   label:'◉', draw:pathSpiral},
+  {id:'clover',   label:'❧', draw:pathClover},
+  {id:'heart',    label:'♥', draw:pathHeart},
+  {id:'hourglass',label:'⧗', draw:pathHourglass},
+  {id:'sparkle',  label:'✦', draw:pathSparkle},
+  {id:'eye',      label:'◎', draw:pathEye},
+  {id:'sprout',   label:'❦', draw:pathSprout},
+  {id:'lollipop', label:'⊙', draw:pathLollipop},
+];
+
+// Build shape buttons
+const shapeBtnRow=document.getElementById('shape-btn-row');
+SHAPES.forEach((s,i)=>{
+  const btn=document.createElement('button');
+  btn.className='shape-btn'+(i===0?' active':'');
+  btn.title=s.id;
+  btn.innerHTML=`<svg viewBox="0 0 24 24"><text x="12" y="17" text-anchor="middle" font-size="15" fill="currentColor" font-family="serif">${s.label}</text></svg>`;
+  btn.addEventListener('click',()=>{
+    shapeIdx=i;
+    document.querySelectorAll('.shape-btn').forEach((b,j)=>b.classList.toggle('active',j===i));
+  });
+  shapeBtnRow.appendChild(btn);
+});
+
+// ── DRAW ONE PARTICLE ──
+// Strategy: save → translate(p.x,p.y) → rotate(p.angle) → clip shape → gradient fill → restore
+// All coordinates relative to particle origin (0,0) after translate
+// innerR always < outerR guaranteed → no DOMException on createRadialGradient
+function drawParticle(targetCtx, p, r, g, b){
+  const outerR=Math.max(p.size*0.5, 0.5);
+  const innerR=Math.max(0, outerR*(1-blurStrength)-0.1);
+  targetCtx.save();
+  targetCtx.translate(p.x, p.y);
+  targetCtx.rotate(p.angle);
+  // draw shape path at origin
+  SHAPES[shapeIdx].draw(targetCtx, outerR);
+  targetCtx.clip();
+  // radial gradient centered at origin
+  const grd=targetCtx.createRadialGradient(0,0,innerR,0,0,outerR);
+  grd.addColorStop(0,   `rgba(${r},${g},${b},${p.a})`);
+  grd.addColorStop(0.55,`rgba(${r},${g},${b},${(p.a*.55).toFixed(3)})`);
+  grd.addColorStop(1,   `rgba(${r},${g},${b},0)`);
+  targetCtx.fillStyle=grd;
+  targetCtx.fillRect(-outerR,-outerR,outerR*2,outerR*2);
+  targetCtx.restore();
+}
+
+// ── ANIMATE ──
+function animate(){
+  t+=.016;
+  // pan inertia
+  if(!isPanning){
+    panVX*=.88; panVY*=.88;
+    if(Math.abs(panVX)>.04||Math.abs(panVY)>.04){panX+=panVX;panY+=panVY;}
+    else{panVX=0;panVY=0;}
+  }
+  const react=eyeReaction/100;
+  for(const p of particles){
+    // self-rotation
+    p.angle+=p.rotV*rotSpeed;
+    // physics
+    const tx=p.baseX+panX, ty=p.baseY+panY;
+    if(mX>-900){
+      const dx=mX-p.x, dy=mY-p.y, d=Math.hypot(dx,dy);
+      const R=140+lensSize*3;
+      if(d<R){
+        const f=(1-d/R), ff=f*f;
+        p.vx-=(dx/(d+.01))*ff*react*5.5;
+        p.vy-=(dy/(d+.01))*ff*react*5.5;
+      }
+    }
+    p.vx+=(tx-p.x)*.055; p.vy+=(ty-p.y)*.055;
+    p.vx*=.88; p.vy*=.88;
+    p.x+=p.vx; p.y+=p.vy;
+  }
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,W,H);
+  for(const p of particles){
+    const [r,g,b]=palIdx>=0?pal2rgb(p.r,p.g,p.b):[p.r,p.g,p.b];
+    drawParticle(ctx,p,r,g,b);
+  }
+  raf=requestAnimationFrame(animate);
+}
+
+// demo idle
+(function demoLoop(){
+  if(hasImage)return;
+  ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
+  raf=requestAnimationFrame(demoLoop);
+})();
+
+// ── CONTROLS ──
+slLens.addEventListener('input',()=>{lensSize=+slLens.value;valLens.textContent=lensSize;if(hasImage)rebuildParticles();});
+slBlur.addEventListener('input',()=>{blurStrength=+slBlur.value;valBlur.textContent=blurStrength.toFixed(2);});
+slReact.addEventListener('input',()=>{eyeReaction=+slReact.value;valReact.textContent=eyeReaction;});
+slRot.addEventListener('input',()=>{rotSpeed=+slRot.value;valRot.textContent=rotSpeed.toFixed(1);});
+
+// ── FILE / DRAG ──
+fileIn.addEventListener('change',e=>{
+  const f=e.target.files[0];if(!f)return;
+  const r=new FileReader();r.onload=ev=>loadImage(ev.target.result);r.readAsDataURL(f);
+});
+document.addEventListener('dragover',e=>{e.preventDefault();dropOvl.classList.add('show');});
+document.addEventListener('dragleave',e=>{if(!e.relatedTarget)dropOvl.classList.remove('show');});
+document.addEventListener('drop',e=>{
+  e.preventDefault();dropOvl.classList.remove('show');
+  const f=e.dataTransfer.files[0];
+  if(f&&f.type.startsWith('image/')){const r=new FileReader();r.onload=ev=>loadImage(ev.target.result);r.readAsDataURL(f);}
+});
+
+// ── PANNING ──
+canvas.addEventListener('mousedown',e=>{
+  if(e.target.closest('#controller'))return;
+  isPanning=true;panStart={x:e.clientX,y:e.clientY};panBase={x:panX,y:panY};
+  lastDP={x:e.clientX,y:e.clientY};lastDT=performance.now();panVX=0;panVY=0;
+  cursorEl.classList.add('grab');
+});
+window.addEventListener('mouseup',()=>{isPanning=false;cursorEl.classList.remove('grab');});
+
+// ── MOUSE ──
+document.addEventListener('mousemove',e=>{
+  cursorEl.style.left=e.clientX+'px';cursorEl.style.top=e.clientY+'px';
+  mX=e.clientX;mY=e.clientY;
+  if(isPanning){
+    const now=performance.now(),dx=e.clientX-panStart.x,dy=e.clientY-panStart.y;
+    panX=panBase.x+dx;panY=panBase.y+dy;
+    const dt=now-lastDT;
+    if(dt>0&&dt<80){panVX=(e.clientX-lastDP.x)/dt*16;panVY=(e.clientY-lastDP.y)/dt*16;}
+    lastDP={x:e.clientX,y:e.clientY};lastDT=now;
+  }
+});
+document.addEventListener('mouseleave',()=>{mX=-999;mY=-999;});
+
+// ── SCROLL → lens size ──
+canvas.addEventListener('wheel',e=>{
+  e.preventDefault();
+  lensSize=Math.max(6,Math.min(48,lensSize+(e.deltaY>0?1:-1)));
+  slLens.value=lensSize;valLens.textContent=lensSize;
+  if(hasImage)rebuildParticles();
+},{passive:false});
+
+// ── HINT ──
+let hintT;
+function setHint(msg){hintEl.textContent=msg;hintEl.style.opacity='1';clearTimeout(hintT);hintT=setTimeout(()=>{hintEl.style.opacity='0';},4500);}
+</script>
+</body>
+</html>
